@@ -86,7 +86,7 @@ async function start() {
         const cmds = await r.json();
         for (const c of cmds) {
           lastCmdId = Math.max(lastCmdId, c.id);
-          // 过期只由服务端按 ubox 时钟判；页面不用自己的时钟减 sent_ms（PICO 与 ubox 时钟可差 1 s 以上）
+          // 过期只由服务端按上位机时钟判；页面不用自己的时钟减 sent_ms（PICO 与上位机时钟可差 1 s 以上）
           const recvAt = Date.now();
           flash = {hand: c.hand, until: performance.now() + 250};
           const hands = c.hand === 'both' ? ['left', 'right'] : [c.hand];

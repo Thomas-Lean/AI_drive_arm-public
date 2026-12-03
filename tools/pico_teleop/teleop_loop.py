@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""TeleopLoop — 遥操作一帧一步（分层中的中间层）。
+"""TeleopLoop — 遥操作一帧一步。
 
 入：PicoProbe 的 status（state/target/trigger，见 tools/pico_probe/pico_probe.py）与
-arm.state() 字典；出：至多一次 arm.stream_pose（返回 dict 记录是否发送、下发目标、
+arm.state() 字典；出：至多一次 arm.stream_joints（返回 dict 记录是否发送、下发目标、
 j6、事件、限幅与逆解失败计数，供主循环打日志）。
 
 - 接合（idle→active）：stream_start，首帧目标 = mapper 捕获的实测 TCP（不跳，不限幅）；
@@ -12,6 +12,9 @@ j6、事件、限幅与逆解失败计数，供主循环打日志）。
   才能再接合（mapper 的 require_release），再次接合重新 stream_start；
 - heading：目标相对接合参考的水平位移左乘 Rz(yaw)，姿态增量换系 Rz·D·Rzᵀ（接合首帧不跳）；
 - limiter：单帧位置步长截断 + 工作空间盒钳制 + 单帧姿态转角截断；逆解失败保持上一帧命令并计数，不抛出；
+- 连续逆解：种子 = 上一帧**命令**关节角（不用实测角），关随机重启，任一关节单帧变化 > JUMP_MAX_DEG
+  拒收（保持上一帧、计 ik_jump）。腕部奇异（J4≈0，J3/J5 共轴）附近，按实测角起解 + 随机重启
+  会落到另一组解，J4 翻符号、J3/J5 各转大圈；
 - 控制器 ESTOP/FAULT：抛 D1ArmError，由主循环停机。
 
 循环节拍由主循环 arm.wait_frame() 保证（20 Hz），本类不做 sleep。
@@ -33,7 +36,8 @@ for _p in (str(_SDK_DIR), str(Path(__file__).resolve().parent),
 
 from d1t_sdk import D1ArmError                      # noqa: E402
 from d1t_sdk._common import CTRL_ESTOP, CTRL_FAULT, CTRL_STATE_NAMES  # noqa: E402
-from d1t_sdk._joint_model import gripper_mm_to_deg  # noqa: E402
+from d1t_sdk._joint_model import deg2rad, gripper_mm_to_deg, rad2deg, urdf_limits  # noqa: E402
+from d1t_sdk._kinematics import IkParams, from_pose_dict  # noqa: E402
 
 from griplock import GripLock                        # noqa: E402
 from pico_probe import trigger_to_j6                 # noqa: E402
@@ -42,6 +46,9 @@ DT_S = 0.05                     # 控制周期 20 Hz（与控制器/SDK 一致�
 DEFAULT_MAX_VEL_MPS = 0.25      # TCP 步长上限 → 12.5 mm/帧
 DEFAULT_MAX_ROT_VEL_DPS = 60.0  # TCP 姿态转速上限 → 3°/帧（实机 30 太紧，60 手感可用）
 WS_BOX_M = ((0.05, 0.50), (-0.35, 0.35), (0.00, 0.55))   # 基座系 x前 y左 z上（m）
+JUMP_MAX_DEG = 45.0             # 连续逆解单帧任一关节变化上限（°）。准备位附近（J4=30°）腕部病态：TCP 横移 10 mm/帧
+                                # （0.20 m/s）合法解就要 J0 +21°、J3 −24°、J5 −37°；换解支则 J3/J5 各转约 180°，45° 把两者分开
+IK_STREAM = IkParams(random_restarts=False)   # 遥操作逆解：不随机重启（重启会换解支）
 
 
 def state_str(state) -> str:
@@ -121,6 +128,8 @@ class TeleopLoop:
         self.fake_grasp_at = None if fake_grasp_at is None else float(fake_grasp_at)
         self.streaming = False
         self.held = None            # (np.ndarray pos, quat wxyz)：最近一次**下发**的位姿命令
+        self.q_cmd = None           # 最近一次下发的关节命令（URDF 角，度）：连续逆解的种子
+        self.ik_jump = 0            # 累计跳变拒收帧数（计入 ik_fail）
         self.ref = None             # 本次接合的参考（mapper 捕获帧的目标）
         self.ik_fail = 0            # 累计逆解失败帧数
         self.step_clamped_n = 0     # 累计步长截断帧数
@@ -140,7 +149,25 @@ class TeleopLoop:
             self.arm.stream_stop()
         self.streaming = False
         self.held = None
+        self.q_cmd = None
         self.ref = None
+
+    def _solve(self, pos, quat) -> list:
+        """连续逆解：种子 = 上一帧命令角（首帧取控制器命令角 _start_q_urdf），不随机重启；
+        不收敛抛「IK 无解」，任一关节相对种子变化 > JUMP_MAX_DEG 抛「IK 跳变」（调用方保持上一帧）。"""
+        seed = self.q_cmd if self.q_cmd is not None else self.arm._start_q_urdf(self.arm._wait_state())
+        lims = urdf_limits()
+        res = self.arm._kin.ik(from_pose_dict(pos, quat=quat), [deg2rad(v) for v in seed],
+                               [deg2rad(lo) for lo, _ in lims], [deg2rad(hi) for _, hi in lims],
+                               IK_STREAM)
+        if not res.success:
+            raise D1ArmError(f"IK 无解（位置误差 {res.pos_err * 1000:.1f} mm，"
+                             f"姿态误差 {rad2deg(res.rot_err):.2f}°）")
+        q = [rad2deg(v) for v in res.q_rad]
+        jump = max(abs(a - b) for a, b in zip(q, seed))
+        if jump > JUMP_MAX_DEG:
+            raise D1ArmError(f"IK 跳变 {jump:.1f}° > {JUMP_MAX_DEG:.0f}°（奇异附近换解支，拒收）")
+        return q
 
     # ------------------------------------------------------------------
     def step(self, status: dict, arm_state: dict) -> dict:
@@ -171,7 +198,7 @@ class TeleopLoop:
                "lock_deg": self.griplock.lock_deg,
                "pos": None, "quat": None,
                "step_clamped": False, "box_clamped": False, "rot_clamped": False,
-               "ik_fail": self.ik_fail,
+               "ik_fail": self.ik_fail, "ik_jump": self.ik_jump,
                "step_clamped_n": self.step_clamped_n, "box_clamped_n": self.box_clamped_n}
 
         # 断流：停流（一次），臂由控制器保持；参考/保持位姿作废
@@ -180,6 +207,7 @@ class TeleopLoop:
                 self.arm.stream_stop()
                 self.streaming = False
                 self.held = None
+                self.q_cmd = None
                 self.ref = None
             out["streaming"] = False
             self._last_state = st
@@ -194,6 +222,7 @@ class TeleopLoop:
             if self._last_state != "active":          # 新接合：重捕参考；首帧不限幅（不跳）
                 self.ref = None
                 self.held = None
+                self.q_cmd = None
                 out["streaming"] = self.streaming
             if self.ref is None:
                 self.ref = (np.asarray(target.position, dtype=float).copy(),
@@ -216,11 +245,15 @@ class TeleopLoop:
             return out
 
         try:
-            self.arm.stream_pose([float(v) for v in pos], quat=quat, j6_deg=j6_out)
+            q = self._solve([float(v) for v in pos], quat)
+            self.arm.stream_joints(q, j6_deg=j6_out)
         except D1ArmError as e:
-            if "IK 无解" in str(e) or "超出" in str(e):
+            if "IK 无解" in str(e) or "超出" in str(e) or "跳变" in str(e):
                 self.ik_fail += 1                     # 保持上一帧命令，不抛出
+                if "跳变" in str(e):
+                    self.ik_jump += 1
                 out["ik_fail"] = self.ik_fail
+                out["ik_jump"] = self.ik_jump
                 out["step_clamped"] = out["box_clamped"] = False
                 self._last_state = st
                 return out
@@ -231,6 +264,7 @@ class TeleopLoop:
             self.box_clamped_n += 1
         out["step_clamped_n"], out["box_clamped_n"] = self.step_clamped_n, self.box_clamped_n
         self.held = (np.asarray(pos, dtype=float).copy(), quat)
+        self.q_cmd = q
         out.update(sent=True, pos=[float(v) for v in pos], quat=quat,
                    streaming=self.streaming)
         self._last_state = st

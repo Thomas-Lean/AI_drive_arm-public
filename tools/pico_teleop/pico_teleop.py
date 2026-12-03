@@ -9,7 +9,7 @@ GripLock）──▶ d1t_sdk stream_pose ──▶ d1t_arm_ctrl；grasp/empty �
 环境守卫：D1T_ENV 不以 sim 开头且未加 --real-ok 时拒绝启动（防对真控制器误发）。
 循环节奏跟 arm.wait_frame()（20 Hz），不用 sleep；每帧写一行 jsonl（--log）。
 
-用法（ubox；先起控制器与 TeleRobot 查看器/假发布器，见本目录 README）：
+用法（上位机；先起控制器与 TeleRobot 查看器/假发布器，见本目录 README）：
     source deploy/env.sh sim && python3 tools/pico_teleop/pico_teleop.py [参数]
 """
 from __future__ import annotations
@@ -116,6 +116,8 @@ def format_line(out: dict, rx_hz: float, live: bool) -> str:
         flags.append("出盒钳制")
     if out["ik_fail"]:
         flags.append(f"逆解失败×{out['ik_fail']}")
+    if out.get("ik_jump"):
+        flags.append(f"其中换解跳变拒收×{out['ik_jump']}")
     return (f"[{time.strftime('%H:%M:%S')}] {rx_hz:5.1f} Hz {'LIVE ' if live else 'STALE'} "
             f"{state:<10} 目标 {tgt}  j6 {out['j6_out']:+6.1f}°"
             f"（cmd {out['j6_cmd']:+6.1f} meas {out['j6_meas']:+6.1f}）"
@@ -334,7 +336,7 @@ def main(argv=None):
                 "locked": out["locked"], "lock_deg": out["lock_deg"], "event": out["event"],
                 "step_clamped": out["step_clamped"], "box_clamped": out["box_clamped"],
                 "rot_clamped": out["rot_clamped"],
-                "ik_fail": out["ik_fail"], "trigger": round(float(status["trigger"]), 3),
+                "ik_fail": out["ik_fail"], "ik_jump": out.get("ik_jump", 0), "trigger": round(float(status["trigger"]), 3),
             }, ensure_ascii=False) + "\n")
             now = time.monotonic()
             if now >= report_at:

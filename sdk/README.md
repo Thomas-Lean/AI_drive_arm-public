@@ -191,7 +191,12 @@ stderr 打一行 `失败：原因` 再打一行用法，退出码 2，不连臂�
 d1arm_sdk `fillState` 键：`q_deg`（6 URDF 角）、`servo_raw_deg`（6 舵机角）、`gripper_mm`、
 `calibrated`（恒 True）、`tcp`（`pos`/`quat`/`rpy`）、`online`（7 bool）、
 `voltage_mv`（7）、`mode`、`stamp_ms`；本控制器独有：`seq`、`ctrl_state`（原始 0–6）、
-`fault`、`warn`、`temp_c`（7）、`current_ma`（7）、`j6_contact`（bool：夹爪碰到物体，控制器已把 J6 锁在碰到时的角度，再往里 2.5° 夹紧；再往里合的命令不执行，张开到碰到时的角度再多 1° 以上自动解除）。
+`fault`、`warn`、`temp_c`（7）、`current_ma`（7）、`j6_contact`（bool：夹爪碰到物体，控制器已把 J6 锁在碰到时的角度，再往里 2.5° 夹紧；再往里合的命令不执行，张开到碰到时的角度再多 1° 以上自动解除）、
+`meas_deg`（7 维实测角）、`cmd_deg`（7 维命令角）。
+
+`meas_deg` 与 `cmd_deg` 布局相同：**J0–J5 为 URDF 角（度），J6 为舵机角（度）**（不是 mm）。
+`cmd_deg` 是控制器上报的目标角，本进程或别的进程（如遥操作程序）下发的都算；该轴失力或从未下令时为 NaN，原样保留。
+J6 实测角只在这里以「度」给出：`gripper_mm` 经标定表反查在两端会被截断（全开 64.5° 只能查到 64.2°）。
 
 `mode` 取值（与 d1arm_sdk 不同：控制器状态原样给出，不合并）：
 
@@ -242,13 +247,15 @@ ArmState 会提示查 CYCLONEDDS_URI/ParticipantIndex。
 cd sdk && python3 tests/run_all.py
 ```
 
-64 项（不上臂、不连 DDS）：FK 金标逐项对照 d1arm_sdk `tests/test_main.cpp`（22 检查点，
+71 项（不上臂、不连 DDS）：FK 金标逐项对照 d1arm_sdk `tests/test_main.cpp`（22 检查点，
 1e-9/1e-6）；IK 300 随机位姿 ≥97% 收敛（实测 300/300，误差 ≤0.5 mm）；直线偏差
 ≤2 mm（实测 0.36 mm）、1/4 圆弧径向偏差 ≤2 mm（实测 0.20 mm）；角度换算往返；
 夹爪标定表点精确 + 0–50° 段对旧公式 ≤1 mm；假控制器回放验证每帧一条、丢 3 帧样本下标
 跳 3、estop 吞 3 条后重发确认、夹爪只动 J6 且 ≤20°/s、流式带 J6（给定值随动、None 保持
 上次命令角）、取上限速度时逐轴不超限；全部方法与命令行的参数校验（`tests/test_param_validation.py`）；
-臂参数金标逐位相同 + 限位与控制器 config.hpp 自动比对（`tests/test_arm_model_identity.py`）。
+臂参数金标逐位相同 + 限位与控制器 config.hpp 自动比对（`tests/test_arm_model_identity.py`）；
+`state()` 的 7 维实测角 / 命令角（布局、J6 全开不截断、NaN 轴保留、命令角不跟实测变，
+`tests/test_state_cmd_deg.py`）。
 
 ## 与 d1arm_sdk 的关系与差异
 

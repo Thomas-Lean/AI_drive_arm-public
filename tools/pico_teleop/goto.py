@@ -7,7 +7,8 @@
   J6 传 None = 保持当前命令角（手里夹着东西回准备位不松手）。
 
 起点取控制器的**命令角**（SDK `_start_q_urdf`），不取实测角（负载轴保持时实测比命令低，
-从实测起步第一帧会掉一下，F87）。
+从实测起步第一帧会掉一下）。起点先夹进软限位：上电后的折叠位 J1/J2 比限位各多约 0.3–0.5°
+，不夹则第一帧 stream_joints 越界、A 键从折叠位起不来。
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ _SDK_DIR = Path(__file__).resolve().parents[2] / "sdk"
 if str(_SDK_DIR) not in sys.path:
     sys.path.insert(0, str(_SDK_DIR))
 
-from d1t_sdk._joint_model import servo_to_joint  # noqa: E402
+from d1t_sdk._joint_model import servo_to_joint, urdf_limits  # noqa: E402
 from d1t_sdk._trajectory import plan_joint_move  # noqa: E402
 from d1t_sdk._common import DT_MS, URDF_VMAX_DPS  # noqa: E402
 from d1t_sdk.d1arm import PARK_GRIP_OPEN_MIN_MM, PARK_SERVO_DEG  # noqa: E402
@@ -84,7 +85,8 @@ class GotoMotion:
                  acc_dps2: float = GOTO_ACC_DPS2):
         self.arm = arm
         self.kind = kind
-        q_cmd = arm._start_q_urdf(arm._wait_state())
+        q_cmd = [min(max(q, lo), hi)                  # 夹进软限位
+                 for q, (lo, hi) in zip(arm._start_q_urdf(arm._wait_state()), urdf_limits())]
         segments = [list(READY_Q_DEG)] if kind == "ready" else fold_segments(q_cmd)
         self.samples, self.duration_s = plan_segments(q_cmd, segments, vel_dps, acc_dps2)
         self.i = 0

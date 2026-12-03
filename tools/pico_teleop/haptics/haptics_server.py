@@ -3,7 +3,7 @@
 
 - GET /cmd?after=<id>：页面每 100 ms 拉一次增量命令。**服务端先按本机时钟丢弃发出
   超过 EXPIRY_MS 的旧命令**（F85：页面进 VR 前积压的命令不再被拉走；用服务端时钟
-  避开 PICO 时钟偏差）；页面端不再按自己的时钟判过期（PICO 时钟可比 ubox 快 1 s 以上）。
+  避开 PICO 时钟偏差）；页面端不再按自己的时钟判过期（PICO 时钟可比上位机快 1 s 以上）。
 - POST /log：页面回传能力探测与每次 pulse 结果，追加写 jsonl（out_dir 给定时）。
 - 跨源：TeleRobot 的 VR 页（8012 端口，d1t_haptics.js）跨端口访问上面两个接口，所有响应带
   `Access-Control-Allow-Origin: *`，OPTIONS 预检直接放行。

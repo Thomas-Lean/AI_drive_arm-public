@@ -95,6 +95,18 @@ class TestGoto(unittest.TestCase):
         finally:
             rig.close()
 
+    def test_ready_from_fold_beyond_soft_limit(self):
+        """上电后折叠位 J1 实测 -90.6°：A 键仍能起步回准备位。"""
+        rig = GotoRig()
+        try:
+            rig.fc.q[1] = -90.6                   # 舵机角，越下限 0.3°
+            tse.em_wait_frames(rig.arm, 3)
+            rig.run("ready")
+            for got, want in zip(q_urdf(rig.fc), READY_Q_DEG):
+                self.assertAlmostEqual(got, want, delta=0.2)
+        finally:
+            rig.close()
+
     def test_fold_wrist_first_then_arm(self):
         rig = GotoRig()
         try:

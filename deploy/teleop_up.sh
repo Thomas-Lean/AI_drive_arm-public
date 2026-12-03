@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # teleop_up.sh — 上位机 上一条命令起 PICO 遥操作全套（tmux 会话 teleop），停也一条命令。
 #
-# 用法：bash deploy/teleop_up.sh sim  [--viz] [-- 遥操作附加参数...]
-#       bash deploy/teleop_up.sh real [-- 遥操作附加参数...]
+# 用法：bash deploy/teleop_up.sh sim  [--viz] [--no-image] [-- 遥操作附加参数...]
+#       bash deploy/teleop_up.sh real [--no-image] [-- 遥操作附加参数...]
 #       bash deploy/teleop_up.sh stop
 #       bash deploy/teleop_up.sh check sim|real      # 只做启动前检查，不起任何进程
 #
@@ -86,10 +86,11 @@ win() {   # $1 = 窗口名，$2 = 命令；进程退出后窗口停住，方便�
 
 up() {   # $1 = sim|real，其余 = 附加参数
   local mode=$1; shift
-  local viz=0 extra=()
+  local viz=0 image="" extra=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --viz) viz=1 ;;
+      --no-image) image="--no-image" ;;   # 不带腕部相机画面（录制示范时不要加）
       --) shift; extra=("$@"); break ;;
       *) die "不认识的参数 $1（遥操作参数放在 -- 后面）" ;;
     esac
@@ -108,7 +109,7 @@ up() {   # $1 = sim|real，其余 = 附加参数
     read_state sim || { stop; die "仿真控制器起来后读不到状态：tmux 里看 ctrl 窗口的报错"; }
     ok "仿真控制器已起"
   fi
-  win telerobot "source $CONDA telerobot && cd $TELEROBOT && python start.py --no-image --ip $ip"
+  win telerobot "source $CONDA telerobot && cd $TELEROBOT && python start.py $image --ip $ip"
   if [ "$viz" = 1 ]; then
     win viz "cd $ROOT && source deploy/env.sh sim \"\" \"\" viz && __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia DISPLAY=:0 $MUJOCO_PY tools/arm_viz/arm_viz.py"
   fi

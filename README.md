@@ -1,6 +1,6 @@
 # AI_drive_arm
 
-宇树 Unitree D1-T 桌面舵机臂（6 轴 + 夹爪）的**开源臂载控制器、上位机 SDK 与 PICO 遥操作**，当前版本 **v0.2.0**（控制器与 SDK 0.1.5）。
+宇树 Unitree D1-T 桌面舵机臂（6 轴 + 夹爪）的**开源臂载控制器、上位机 SDK、PICO 遥操作与 ACT 模仿学习**，当前版本 **v0.3.0**（控制器 0.1.5，SDK 0.1.6）。
 
 - **臂载控制器 `d1t_arm_ctrl`**（C++17）：替换臂上原厂的 4 个服务。单线程独占舵机总线，
   20 Hz 关节流式 + 七轴同步反馈；看门狗、软急停、限位限速、多圈检查、夹爪过温保护、夹爪碰到即锁（碰到物体即锁住并定量夹紧）。
@@ -10,10 +10,12 @@
 - **PICO 手柄遥操作** `tools/pico_teleop`：PICO 4 Ultra 浏览器 WebXR → TeleRobot → 离合映射 → SDK 逆解 + 20 Hz 流式；
   朝向标定、平移 / 姿态限速与手柄姿态低通、夹爪随扳机且碰到即锁、A/B 一键回准备位 / 折叠位、断流停臂；
   `deploy/teleop_up.sh` 一条命令起全套（仿真或真臂）。
+- **示范录制** `tools/recorder`：两路相机 + 关节角，直接存成 LeRobot 数据集；没有 PICO 时可用主从臂代替。
+- **ACT 训练、推理和递交** `tools/act`：环境一键安装；自主抓 330 ml 瓶装水，实机 10 次成功 9 次；抓起后可递给人。
 - **部署脚本**：仿真与实机各几条命令，不用手写 DDS 配置；**MuJoCo 只读 3D 显示** `tools/arm_viz`。
 
-项目最终目标是「遥操作采集示范 → 训练模仿学习策略（ACT）→ 实机凭腕部相机自主抓取」；
-本版交付的是这条路线的前两段：可流式控制、可仿真的控制器与 SDK，以及能实机取放的遥操作。
+整条路线是「遥操作采集示范 → 训练 ACT → 实机自主抓取 → 递给人」，
+技术路径和各轮结果见 [`docs/项目总结.md`](docs/项目总结.md)。
 
 ## 1. 硬件前提
 
@@ -23,6 +25,8 @@
 | 舵机 | 7 颗 FashionStar 总线舵机（J0–J2 RX18-U100H-M，J3–J6 HX8-U50H-M），**固件必须 V330**：出厂 V311 不支持本控制器依赖的 0x16 / 0x18 / 0x19 指令（F34、F35）。升级步骤见 [`deploy/舵机升级.md`](deploy/舵机升级.md) |
 | 臂载计算机 | 随臂出厂：aarch64、Ubuntu 20.04、4 核 Cortex-A55（F18、F28），经 `/dev/ttyS4` @115200 直挂舵机总线（F29）；自带 Cyclone DDS C++，本控制器直接在其上编译运行（F62、F65） |
 | 遥操作（可选） | PICO 4 Ultra（浏览器 WebXR）与上位机连同一路由器 Wi-Fi；上位机部署 TeleRobot（gitee.com/gccodespace/TeleRobot）作为手柄输入，见 [`tools/pico_probe/README.md`](tools/pico_probe/README.md) |
+| 相机（ACT 用） | 腕部 RealSense D435i + 侧面 USB 相机，安装角度见 [`docs/相机安装.md`](docs/相机安装.md) |
+| 显卡（ACT 用） | 训练和推理都要 NVIDIA 显卡，要求见 [`tools/act/README.md`](tools/act/README.md) |
 | 上位机 | Ubuntu 22.04 LTS，x86_64（已验证机型：Ubuntu 22.04.5 LTS，x86_64，机械革命 MECHREVO 极光 JIGUANG Series 笔记本，Intel Core i7-13645HX）；与臂网线直连，同网段 192.168.123.0/24（臂默认 192.168.123.100）；Python ≥ 3.8 |
 
 ## 2. 与原厂控制器 / SDK 的区别
@@ -127,6 +131,12 @@ bash deploy/teleop_up.sh stop
 脚本先检查 Wi-Fi、路由、端口与控制器，再在 tmux 会话里起各进程，不发运动命令。PICO 上的操作、朝向标定与
 A/B 键见 [`tools/pico_teleop/README.md`](tools/pico_teleop/README.md)；逐项验收见同目录的仿真 / 实机验收清单。
 
+### 4.4 录示范、训练、自主抓取
+
+1. 按 [`docs/相机安装.md`](docs/相机安装.md) 装好两路相机。
+2. 按 [`tools/recorder/README.md`](tools/recorder/README.md) 录 50–70 条示范。
+3. 按 [`tools/act/README.md`](tools/act/README.md) 训练、推理和递交。
+
 ## 5. 已知限制
 
 | # | 限制 | 说明 |
@@ -147,7 +157,7 @@ A/B 键见 [`tools/pico_teleop/README.md`](tools/pico_teleop/README.md)；逐项
 
 | 分支 | 内容 |
 |---|---|
-| `main` | 臂载控制器 + 上位机 SDK + PICO 遥操作（本页），随主线持续更新 |
+| `main` | 臂载控制器 + 上位机 SDK + PICO 遥操作 + ACT（本页），随主线持续更新 |
 | `feat/vision-grasp` | 视觉抓取应用 `apps/vision_grasp`（基于 v0.1.5，独立保留，不随 main 更新）：RealSense D435i 眼在手上 + YOLOE 开放词表分割 + 点云几何定位，竖直下抓；说明见该分支的 `apps/vision_grasp/README.md` |
 
 ## 7. 目录
@@ -157,6 +167,8 @@ arm_onboard/controller/   臂载控制器 d1t_arm_ctrl（C++17；src/、idl/、t
 sdk/                      上位机 SDK d1t_sdk（examples/ 示例、tests/ 离线测试、arm_model/ 臂参数与 URDF）
 tools/arm_viz/            MuJoCo 只读 3D 显示（只订阅状态，不发命令）
 tools/pico_teleop/        PICO 手柄遥操作（离合映射之后的限速 / 夹爪 / 一键回位 / 振动服务）
+tools/recorder/           示范录制、检查和回放
+tools/act/                ACT 训练、推理和递交
 tools/pico_probe/         PICO 输入探针与假发布器（TeleRobot 部署说明）
 tools/arm_client/         维修工具：发命令 / 录状态 / 盯 J6 温度
 deploy/                   部署脚本与文档：setup_host / env.sh / sim_start（上位机），
@@ -166,6 +178,8 @@ tests/scripts/            实机验收与诊断脚本（方向核对、示教直
                           以及研究记录阶段的总线测试脚本
 docs/FACTS.md             事实表：F 编号与证据出处
 docs/  tests/cases/  tests/runs/   研究记录（见第 8 节）
+docs/相机安装.md          两路相机的安装角度
+docs/项目总结.md          技术路径和结果
 CHANGELOG.md              版本记录
 ```
 

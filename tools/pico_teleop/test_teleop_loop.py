@@ -183,17 +183,17 @@ class TestLimiter(unittest.TestCase):
 
     def test_ik_fail_holds_previous_frame(self):
         """逆解失败：保持上一帧命令并计数，不抛出；目标恢复后继续发。
-        （确定性注入：patch stream_pose 抛 IK 无解；折叠位朝限位方向的真实无解
+        （确定性注入：patch 连续逆解 _solve 抛 IK 无解；折叠位朝限位方向的真实无解
         也实测过——HOME 姿态 +X 12.5 mm 即无解。）"""
         self.rig.engage()
         tse.em_wait_frames(self.rig.arm, 2)
         held_cmd = [c for c in self.rig.fc.cmds if c.mode == 0][-1]
-        arm = self.rig.arm
-        orig = arm.stream_pose
+        loop = self.rig.loop
+        orig = loop._solve
 
         def boom(*a, **k):
             raise D1ArmError("IK 无解（位置误差 500.0 mm，姿态误差 0.00°）")
-        arm.stream_pose = boom                                  # 注入逆解失败（确定性）
+        loop._solve = boom                                      # 注入逆解失败（确定性）
         try:
             out = self.rig.step(dpos=(0.05, 0.0, 0.0))
             self.assertFalse(out["sent"])
@@ -201,7 +201,7 @@ class TestLimiter(unittest.TestCase):
             out = self.rig.step(dpos=(0.05, 0.0, 0.0))
             self.assertEqual(out["ik_fail"], 2)
         finally:
-            arm.stream_pose = orig
+            loop._solve = orig
         tse.em_wait_frames(self.rig.arm, 2)
         still = [c for c in self.rig.fc.cmds if c.mode == 0][-1]
         self.assertEqual([float(q) for q in still.q], [float(q) for q in held_cmd.q],
@@ -209,6 +209,82 @@ class TestLimiter(unittest.TestCase):
         out = self.rig.step(dpos=(0.01, 0.0, 0.0))
         self.assertTrue(out["sent"])
         self.assertEqual(out["ik_fail"], 2)
+
+
+class TestContinuousIk(unittest.TestCase):
+    """连续逆解：种子 = 上一帧命令角、不随机重启、单帧跳变拒收。"""
+
+    def setUp(self):
+        self.rig = LoopRig()
+
+    def tearDown(self):
+        self.rig.close()
+
+    def test_seed_is_previous_command_not_measured(self):
+        self.rig.engage()
+        self.rig.step(dpos=(0.01, 0.0, 0.0))
+        q_prev = list(self.rig.loop.q_cmd)
+        kin = self.rig.arm._kin
+        orig = kin.ik
+        seen = {}
+
+        def spy(target, seed_rad, qmin, qmax, p=None):
+            seen["seed"] = [float(np.degrees(v)) for v in seed_rad]
+            seen["restarts"] = p.random_restarts
+            return orig(target, seed_rad, qmin, qmax, p)
+        kin.ik = spy
+        try:
+            out = self.rig.step(dpos=(0.02, 0.0, 0.0))
+        finally:
+            kin.ik = orig
+        self.assertTrue(out["sent"])
+        for a, b in zip(seen["seed"], q_prev):
+            self.assertAlmostEqual(a, b, places=6)
+        self.assertFalse(seen["restarts"], "遥操作逆解不得随机重启")
+
+    def test_jump_rejected_holds_previous(self):
+        """逆解给出 J4 翻符号、J3 转半圈的另一组解（成功但跳 180°）：拒收、保持上一帧命令、计 ik_jump。"""
+        self.rig.engage()
+        self.rig.step(dpos=(0.01, 0.0, 0.0))
+        tse.em_wait_frames(self.rig.arm, 2)
+        held_cmd = [c for c in self.rig.fc.cmds if c.mode == 0][-1]
+        kin = self.rig.arm._kin
+        orig = kin.ik
+
+        def flip(target, seed_rad, qmin, qmax, p=None):
+            r = orig(target, seed_rad, qmin, qmax, p)
+            q = np.array(r.q_rad, dtype=float)
+            q[4] = -q[4]                              # J4 30° → −30°：另一解支
+            q[3] += np.pi                             # J3 转半圈（奇异附近换解支的典型形态）
+            r.q_rad = q
+            return r
+        kin.ik = flip
+        try:
+            out = self.rig.step(dpos=(0.015, 0.0, 0.0))
+        finally:
+            kin.ik = orig
+        self.assertFalse(out["sent"])
+        self.assertEqual(out["ik_jump"], 1)
+        self.assertEqual(out["ik_fail"], 1)
+        tse.em_wait_frames(self.rig.arm, 2)
+        still = [c for c in self.rig.fc.cmds if c.mode == 0][-1]
+        self.assertEqual([float(q) for q in still.q], [float(q) for q in held_cmd.q])
+        out = self.rig.step(dpos=(0.015, 0.0, 0.0))
+        self.assertTrue(out["sent"], "跳变解不再出现后应恢复跟随")
+
+    def test_wrist_sweep_through_singularity_no_jump(self):
+        """腕部扫过奇异区：目标绕工具系一轴每帧转 2°、共 ±70°，任一帧下发命令相邻差 ≤ JUMP_MAX_DEG。"""
+        from teleop_loop import JUMP_MAX_DEG
+        self.rig.engage()
+        sent = []
+        for k in list(range(1, 36)) + list(range(34, -36, -1)):
+            rot = self.rig.rot0 @ Rotation.from_euler("y", 2.0 * k, degrees=True).as_matrix()
+            out = self.rig.step(rot=rot)
+            if out["sent"]:
+                sent.append(list(self.rig.loop.q_cmd))
+        self.assertGreater(len(sent), 20)
+        worst = max(max(abs(a - b) for a, b in zip(q1, q0)) for q0, q1 in zip(sent, sent[1:]))
+        self.assertLessEqual(worst, JUMP_MAX_DEG)
 
 
 class TestGraspAndHeading(unittest.TestCase):
