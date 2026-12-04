@@ -259,7 +259,17 @@ wget https://github.com/Thomas-Lean/AI_drive_arm-public/releases/download/v0.3.0
 tar xf d1t-act-bottle.tar -C ~/runs        # 得到 ~/runs/d1t-act-bottle
 ```
 
-### 5.2 自己训练
+### 5.2 下载数据集
+
+训练这个模型的 73 条示范也在 [Releases](https://github.com/Thomas-Lean/AI_drive_arm-public/releases/tag/v0.3.0)，323 MB，LeRobot 格式，可以直接拿来训练。
+
+```bash
+mkdir -p ~/datasets
+wget https://github.com/Thomas-Lean/AI_drive_arm-public/releases/download/v0.3.0/d1t-bottle-73.tar
+tar xf d1t-bottle-73.tar -C ~/datasets     # 得到 ~/datasets/d1t-bottle-73
+```
+
+### 5.3 自己训练
 
 1. 按 [`docs/相机安装.md`](docs/相机安装.md) 装好两路相机，锁紧。
 2. 按 [`tools/recorder/README.md`](tools/recorder/README.md) 录 50–70 条示范。
@@ -272,7 +282,7 @@ tar xf d1t-act-bottle.tar -C ~/runs        # 得到 ~/runs/d1t-act-bottle
    bash tools/act/train.sh ~/datasets/bottle ~/runs/bottle
    ```
 
-### 5.3 让臂自己抓
+### 5.4 让臂自己抓
 
 先停掉遥操作。臂会动，物理急停放在手边。
 
@@ -293,7 +303,7 @@ python tools/act/run_policy.py ~/runs/d1t-act-bottle --real-ok --goto-ready \
 
 蓝框是检测到的人，青框是瓶子的位置。瓶子位置由关节角算出，不靠识别，所以换成易拉罐也能递。
 
-安装和标定见 [`tools/act/README.md`](tools/act/README.md) 的「递交给人」，然后在 5.3 的命令后加 `--handover`。
+安装和标定见 [`tools/act/README.md`](tools/act/README.md) 的「递交给人」，然后在 5.4 的命令后加 `--handover`。
 
 ## 7. 实验结果
 
