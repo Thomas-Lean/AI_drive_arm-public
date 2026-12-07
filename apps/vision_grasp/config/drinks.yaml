@@ -160,3 +160,23 @@ grasp:                       # --- YOLO 抓取（grasp_yolo / yolo_detect 使用
   base_offset_m: [0.0025, 0.0, 0.0]  # 抓取点固定偏差补偿（基座系 x 前 / y 左 / z 上，米）：填「实测物体中点 − 日志位置」的稳定均值（见 README「精度调整」）
   min_base_z_m: 0.02         # 目标基座系 z 下限=工作面高度+余量（防砸台面）
                              #   底座与桌面同面时物体天然在 z 0~4cm，勿设过高
+
+upright:                     # --- 竖抓饮料（grasp_upright.py / upright.py）：按数字键选一种 → 抓起立在桌上的那一瓶 → 递到手上松开 ---
+  drinks:                    # 按键 1、2、3 依次对应的饮料；class = 检测词，须在 grasp.classes 里
+    - {name: 可乐, class: "red coca cola can"}
+    - {name: 雪碧, class: "green sprite can"}
+    - {name: 水, class: bottle}
+  photo_pose_deg: [0, -70, 70, 0, 15, 0]    # 拍照姿态（关节角，度）：在这里连拍 10 帧定位瓶子
+  deliver_pose_deg: [0, -20, 20, 0, 20, 0]  # 递交位（关节角，度）：夹爪在前方 25 cm、高 36 cm，同样低头 20°
+  tilt_deg: 20.0             # 夹爪低头角度：进给方向比水平低 20°，瓶身保持竖直；桌面前方约 0.32–0.60 m 都够得到
+  grasp_height_m: 0.10       # 抓取高度 = 支撑面往上这么多（米）：细高罐 10.8 cm 处直径 56 mm，罐高 14.6 cm
+  bottle_radius_m: 0.0285    # 瓶半径（米）：定位时从瓶底最近点沿水平视线往里加它；闭口 = 2 × 它 − grasp.gripper_close_margin_mm
+  grasp_offset_m: 0.040      # TCP（两指根部）到瓶子中轴的距离，沿进给方向量（米）；指尖长 50 mm，指尖越过中轴约 1 cm
+  pregrasp_offset_m: 0.09    # 预抓取点：抓取姿态沿进给方向后退这么多（米），再直线伸进去
+  lift_height_m: 0.05        # 夹住后竖直抬起多高（米）再去递交位
+  lift_vel_mps: 0.05         # 抬起段的末端速度（米/秒）
+  lift_acc_mps2: 0.5         # 抬起段的末端加速度（米/秒²）
+  support_z_m: 0.0           # 支撑面在基座系的高度（米）：饮料放桌面 = 0，上架子时再改
+  base_offset_m: [0.0, 0.0, 0.0]  # 抓取点固定补偿（基座系 x 前 / y 左 / z 上，米）：第一次实抓后按偏差填
+  reach_x_m: [0.36, 0.50]    # 可抓范围（基座系，米）：连拍帧里位置落在它外面不算有效（顺带排除了背景里的垃圾桶）
+  reach_y_m: [-0.10, 0.10]
