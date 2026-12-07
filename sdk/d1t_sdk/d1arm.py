@@ -41,15 +41,15 @@ from . import _validate as _v
 STATE_TIMEOUT_S = 5.0  # 等第一帧 ArmState 的超时（同 send.py 默认）
 
 # 折叠位目标（下电收臂用，park()）：原厂 HOME 姿势（F7 舵机角 [0,-90,89,0,0,0,0]），
-# 实际折叠位 J1/J2 比软限位各多约 0.5°（实机验收清单 §0、F44），取限位内留余量：
+# 实际折叠位 J1/J2 比软限位各多约 0.5°，取限位内留余量：
 # J1=-90 ≥ -90.3、J2=88.5 ≤ 89
 PARK_SERVO_DEG = (0.0, -90.0, 88.5, 0.0, 0.0, 0.0)
-PARK_TOLERANCE_DEG = 3.0  # park 每段到位容差（沿用旧项目 F16 归位容差）
+PARK_TOLERANCE_DEG = 3.0  # park 每段到位容差
 # park 起步夹爪检查：反馈开口 ≥ PARK_GRIP_OPEN_MIN_MM（接近全开 70 mm）才收臂，否则拒绝。
-# 不用电流/位置差判空：目标贴着物体停住角时电流 ≈ 空载、命令≈反馈（F69），与空夹分不出
+# 不用电流/位置差判空：目标贴着物体停住角时电流 ≈ 空载、命令≈反馈，与空夹分不出
 # （实机：命令 47.2 mm 夹 330 ml 瓶被判为空、张开掉瓶）。是否有物由人确认后自行张开。
 PARK_GRIP_OPEN_MIN_MM = 65.0
-START_FALLBACK_DEG = 3.0  # 轨迹起点用命令角；与实测差超过此值的轴退回实测角（同到位容差 F16）
+START_FALLBACK_DEG = 3.0  # 轨迹起点用命令角；与实测差超过此值的轴退回实测角
 PARK_SETTLE_S = 0.5  # 最后一段到位后停多久再 free_all
 JOINT_VEL_MAX_DPS = min(URDF_VMAX_DPS)  # 用户 vel_dps 上限（各轴 100 °/s），超出报错不钳
 
@@ -192,7 +192,7 @@ class D1Arm:
     def _send_cmd(self, mode, q, axis_mask=0, dt_ms=DT_MS, grip_power_mw=0):
         with self._lock:
             self._seq += 1
-            stamp = max(self._last_stamp + 1, time.time_ns())  # 严格递增（任务书 §1.3）
+            stamp = max(self._last_stamp + 1, time.time_ns())  # 严格递增
             self._last_stamp = stamp
             cmd = ArmCmd_(seq=self._seq, stamp_ns=stamp, mode=mode, axis_mask=axis_mask,
                           q=[float(x) for x in q], dt_ms=dt_ms, grip_power_mw=grip_power_mw)
@@ -267,7 +267,7 @@ class D1Arm:
     def _start_q_urdf(self, st):
         """轨迹起点（URDF 角 6）：取保持目标 _base7（命令角），不取实测角。
         负载轴（J1/J2）保持时实测角比命令角低约 0.5–1°，这点差是舵机顶住重力的出力；
-        从实测角起步，第一帧目标就降到下沉后的角度，出力消失，臂在起转前先掉一下（F87 实验 A/B/C）。
+        从实测角起步，第一帧目标就降到下沉后的角度，出力消失，臂在起转前先掉一下。
         命令角与实测角相差超过 START_FALLBACK_DEG（被外力推开、刚恢复等）的轴退回实测角，避免起步跳变。"""
         base = self._base7(st)
         out = []
@@ -312,6 +312,13 @@ class D1Arm:
             "j6_contact": bool(st.warn & WARN_J6_CONTACT),  # 夹爪碰到即锁生效中
             "temp_c": [float(t) for t in st.temp_c],
             "current_ma": [int(c) for c in st.current_ma],
+            # 7 维实测角：J0–J5 URDF 角 + J6 舵机角。J6 不经夹爪标定表反查（表只到 64.2°，
+            # 全开 64.5° 会被截掉）
+            "meas_deg": q_urdf + [q_servo[6]],
+            # 7 维命令角（布局同上）：控制器上报的目标角 q_target，本进程或别的进程下发的都算。
+            # 该轴失力 / 从未下令时为 NaN，原样保留
+            "cmd_deg": [servo_to_joint(i, float(qt)) for i, qt in enumerate(st.q_target[:6])]
+                      + [float(st.q_target[6])],
         }
         return out
 
