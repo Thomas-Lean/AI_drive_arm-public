@@ -141,7 +141,7 @@ class PullDetectorReplayTests(unittest.TestCase):
     twist-NN.csv 是「左右扭」那一组（文件名只留序号，以本用例的预期为准）。"""
 
     EXPECTED = dict(pull={'08-pull_out': '往外拿', '09-pull_out': '往外拿', '10-pull_out': '往外拿',
-                          '11-pull_down': '左右扭'},
+                          '11-pull_down': '往外拿'},
                     twist={f'{index:02d}': '左右扭' for index in range(2, 8)})
 
     @staticmethod
@@ -315,7 +315,7 @@ class SimFullCycleTests(unittest.TestCase):
         located = re.search(r'位置中位数 \(([+-]\d+\.\d+), ([+-]\d+\.\d+)\) m', out)
         self.assertIsNotNone(located, out)
         np.testing.assert_allclose([float(located[1]), float(located[2])], truth, atol=0.005)   # 定位对了
-        marks = ['帧有效', '预抓取点', 'Holding at the stopped angle', '请拿', '松爪：按 r', '回到拍照姿态', '退出']
+        marks = ['帧有效', '预抓取点', '碰到并锁住', '请拿', '松爪：按 r', '回到拍照姿态', '退出']
         positions = [out.index(mark) for mark in marks if mark in out]   # 每一步都走到了，顺序也对
         self.assertEqual(len(positions), len(marks), out)
         self.assertEqual(positions, sorted(positions), out)

@@ -31,6 +31,8 @@ from utils.paths import data_root, ensure_text_encoder, resolve_model  # noqa: E
 WINDOW = 'Upright grasp  1/2/3: drink  r: release  q: quit'
 OPEN_MM = 70                   # 夹爪张口（全开）：拍照前张开到它，松爪也开到它
 INFER_EVERY = 3                # 实时画面每几帧推理一次，其余帧沿用上一帧的标注
+CLOSE_SETTLE_FRAMES = 20         # 闭爪命令到底后再等几帧（1 秒）看是否碰到，没碰到算抓空
+CLOSE_END_MM = 20.0             # 流式闭爪的命令终点：放远，软瓶捏扁后命令仍能超前、控制器判出碰到；合到这里还没碰到 = 抓空
 RELEASE_WAIT_S = 2.0           # 松爪后等这么久再回拍照姿态
 WARN_C = 43                    # 夹爪到了这个温度提示一句
 QUIT_KEYS, RELEASE_KEYS = (ord('q'), ord('Q'), 27), (ord('r'), ord('R'))
@@ -64,6 +66,45 @@ def open_now(arm):
             j6 += 1.0
     finally:
         arm.stream_stop()
+
+
+def close_now(arm, close_mm):
+    """流式闭爪，碰到就停。grasp_yolo.close_and_lock 要等阻塞的 gripper() 整条走完、再等稳定、
+    再发一次锁定角，实测约 4 秒；这里从实测角起每帧合 1 度（20 度/秒，同 gripper() 限速），
+    控制器报 j6_contact（碰到即锁）就停，J6 留在控制器的锁定角上。
+    命令合到 close_mm 后再等 CLOSE_SETTLE_FRAMES 帧仍没碰到 = 抓空：张开并抛 GraspMiss。
+    返回锁住时的开口（mm）。"""
+    from d1t_sdk._joint_model import gripper_mm_to_deg
+    st = arm.state()
+    end = gripper_mm_to_deg(close_mm)
+    j6 = st["meas_deg"][6]
+    q6 = st["cmd_deg"][:6]
+    log(f'流式闭爪到 {close_mm:.1f} mm（碰到即停）')
+    t0 = time.monotonic()
+    left = CLOSE_SETTLE_FRAMES
+    arm.stream_start()
+    try:
+        while True:
+            j6 = max(j6 - 1.0, end)
+            arm.stream_joints(q6, j6_deg=j6)
+            arm.wait_frame()
+            st = arm.state()
+            if st["j6_contact"]:
+                arm.stream_joints(q6, j6_deg=st["cmd_deg"][6])   # 流式目标换成控制器的锁定角
+                arm.wait_frame()
+                break
+            if j6 <= end:
+                left -= 1
+                if left <= 0:
+                    break
+    finally:
+        arm.stream_stop()
+    mm = arm.state()["gripper_mm"]
+    if not st["j6_contact"]:
+        open_now(arm)
+        raise grasp.GraspMiss(f'合到 {mm:.1f} mm 还没碰到东西；已张开')
+    log(f'碰到并锁住：{mm:.1f} mm，用时 {time.monotonic() - t0:.2f} 秒')
+    return mm
 
 
 class Camera:
@@ -291,10 +332,8 @@ class Session:
         except upright.PlanError as exc:
             log(f'{exc}；再按一次数字键')
             return False
-        close_mm = grasp.close_margin_mm(2 * self.u['bottle_radius_m'], self.g['gripper_close_margin_mm'],
-                                         self.g['gripper_close_min_mm'], OPEN_MM)
         log(f'抓取点 {xyz(plan["point"])}；预抓取点 {xyz(plan["pre"])} → 抓取 {xyz(plan["grasp"])}，'
-            f'低头 {self.u["tilt_deg"]:g} 度；闭口 {close_mm:.1f} mm')
+            f'低头 {self.u["tilt_deg"]:g} 度')
 
         # 去程：当前位 → 预抓取点（只减速不停）→ 直线到抓取点；回程是它的倒放，一路回拍照姿态
         path = dict(pre=plan['pre'], end=plan['grasp'], quat=plan['quat'],
@@ -309,7 +348,7 @@ class Session:
         self.arm.stream(motion['approach'], pump=self.pump)
         self.arm.wait_arrived(plan['grasp_q'], self.pump)   # 轨迹末尾已减速到停：只判到位容差
         try:
-            grasp.close_and_lock(self.arm, close_mm, self.g, self.pump)
+            close_now(self.arm.arm, CLOSE_END_MM)
         except grasp.GraspMiss as exc:
             self.count['missed'] += 1
             log(f'抓空（{exc}）；退回拍照姿态')

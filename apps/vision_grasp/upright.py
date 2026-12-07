@@ -160,8 +160,8 @@ def pick_frames(frames):
 class PullDetector:
     """update() 返回 None / "往外拿" / "左右扭"。err = 7 轴「实测角 - 命令角」，和停稳后的基线比。
 
-    往外拿：瓶子被托住，J4 变轻往上弹；左右扭：J5 往任意一边偏。连续 HOLD_N 帧（0.15 秒）就算。"""
-    J4_DEG, J5_DEG, HOLD_N = 0.25, 0.25, 3
+    往外拿：瓶子被托住，J4 变轻往上弹；左右扭：J5 往任意一边偏。连续 HOLD_N 帧（0.3 秒）就算。"""
+    J4_DEG, J5_DEG, HOLD_N = 0.25, 0.25, 6
     TOUCH_DEG, QUIET_N = 0.15, 10                 # 只用来算「碰到罐子」的时刻
 
     def __init__(self, base_err):
